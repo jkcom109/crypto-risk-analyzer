@@ -1,0 +1,6 @@
+flask
+gunicorn
+yfinance
+numpy
+pandas
+scipy

@@ -1,0 +1,218 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Crypto Portfolio Risk Analyzer</title>
+    <link rel="stylesheet" href="/static/style.css">
+</head>
+<body>
+    <div class="container">
+        <h1>Crypto Portfolio Risk Analyzer</h1>
+        <p class="subtitle">Analyze portfolio risk metrics: Beta, Value at Risk, and Expected Shortfall</p>
+
+        <div class="error-msg" id="error"></div>
+
+        <div class="card">
+            <h2>Holdings</h2>
+            <div id="holdings">
+                <div class="holding-row">
+                    <input type="text" placeholder="Ticker (e.g. BTC-USD)" class="ticker-input" value="BTC-USD">
+                    <input type="number" placeholder="Quantity" class="qty-input" value="1" min="0" step="any">
+                    <button class="btn-remove" onclick="removeRow(this)" title="Remove">&times;</button>
+                </div>
+                <div class="holding-row">
+                    <input type="text" placeholder="Ticker (e.g. ETH-USD)" class="ticker-input" value="ETH-USD">
+                    <input type="number" placeholder="Quantity" class="qty-input" value="10" min="0" step="any">
+                    <button class="btn-remove" onclick="removeRow(this)" title="Remove">&times;</button>
+                </div>
+            </div>
+            <p class="info">Use Yahoo Finance ticker format: BTC-USD, ETH-USD, SOL-USD, etc.</p>
+            <div class="form-actions">
+                <button class="btn btn-secondary" onclick="addRow()">+ Add Token</button>
+                <button class="btn btn-primary" id="analyzeBtn" onclick="analyze()">Analyze Portfolio</button>
+            </div>
+        </div>
+
+        <div id="results">
+            <div class="card">
+                <div class="total-label">Total Portfolio Value</div>
+                <div class="total-value" id="totalValue"></div>
+                <h2>Composition</h2>
+                <table>
+                    <thead>
+                        <tr>
+                            <th>Token</th>
+                            <th>Quantity</th>
+                            <th>Price</th>
+                            <th>Value</th>
+                            <th>Weight</th>
+                        </tr>
+                    </thead>
+                    <tbody id="compositionBody"></tbody>
+                </table>
+            </div>
+
+            <div class="card">
+                <h2>Beta</h2>
+                <div class="metric-grid">
+                    <div class="metric-box">
+                        <div class="metric-label">vs S&P 500</div>
+                        <div class="metric-value" id="betaSp500">—</div>
+                    </div>
+                    <div class="metric-box">
+                        <div class="metric-label">vs Bitcoin</div>
+                        <div class="metric-value" id="betaBtc">—</div>
+                    </div>
+                </div>
+                <p class="info" style="margin-top: 12px;" id="numDays"></p>
+            </div>
+
+            <div class="card">
+                <h2>Value at Risk (Daily)</h2>
+                <table>
+                    <thead>
+                        <tr>
+                            <th>Confidence</th>
+                            <th>VaR</th>
+                            <th>Expected Shortfall</th>
+                        </tr>
+                    </thead>
+                    <tbody id="riskBody"></tbody>
+                </table>
+            </div>
+        </div>
+    </div>
+
+    <div class="spinner-overlay" id="spinner">
+        <div class="spinner-content">
+            <div class="spinner"></div>
+            <div class="spinner-text">Fetching prices & computing risk metrics...</div>
+        </div>
+    </div>
+
+    <script>
+        function addRow() {
+            const container = document.getElementById("holdings");
+            const row = document.createElement("div");
+            row.className = "holding-row";
+            row.innerHTML = `
+                <input type="text" placeholder="Ticker (e.g. SOL-USD)" class="ticker-input">
+                <input type="number" placeholder="Quantity" class="qty-input" min="0" step="any">
+                <button class="btn-remove" onclick="removeRow(this)" title="Remove">&times;</button>
+            `;
+            container.appendChild(row);
+        }
+
+        function removeRow(btn) {
+            const rows = document.querySelectorAll(".holding-row");
+            if (rows.length <= 1) return;
+            btn.closest(".holding-row").remove();
+        }
+
+        function showError(msg) {
+            const el = document.getElementById("error");
+            el.textContent = msg;
+            el.classList.add("visible");
+        }
+
+        function hideError() {
+            document.getElementById("error").classList.remove("visible");
+        }
+
+        function fmt(n) {
+            return n.toLocaleString("en-US", { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+        }
+
+        async function analyze() {
+            hideError();
+            const rows = document.querySelectorAll(".holding-row");
+            const holdings = [];
+
+            for (const row of rows) {
+                const ticker = row.querySelector(".ticker-input").value.trim().toUpperCase();
+                const qty = parseFloat(row.querySelector(".qty-input").value);
+                if (!ticker || isNaN(qty) || qty <= 0) {
+                    showError("Please fill in all rows with a valid ticker and positive quantity.");
+                    return;
+                }
+                holdings.push({ ticker, quantity: qty });
+            }
+
+            const btn = document.getElementById("analyzeBtn");
+            const spinner = document.getElementById("spinner");
+            btn.disabled = true;
+            spinner.classList.add("active");
+            document.getElementById("results").classList.remove("visible");
+
+            try {
+                const resp = await fetch("/analyze", {
+                    method: "POST",
+                    headers: { "Content-Type": "application/json" },
+                    body: JSON.stringify({ holdings }),
+                });
+                const data = await resp.json();
+
+                if (!resp.ok) {
+                    showError(data.error || "Something went wrong.");
+                    return;
+                }
+
+                renderResults(data);
+            } catch (err) {
+                showError("Network error. Is the server running?");
+            } finally {
+                btn.disabled = false;
+                spinner.classList.remove("active");
+            }
+        }
+
+        function renderResults(data) {
+            document.getElementById("totalValue").textContent = "$" + fmt(data.total_value);
+
+            // Composition table
+            const tbody = document.getElementById("compositionBody");
+            tbody.innerHTML = "";
+            for (const c of data.composition) {
+                const tr = document.createElement("tr");
+                tr.innerHTML = `
+                    <td>${c.ticker}</td>
+                    <td>${fmt(c.quantity)}</td>
+                    <td>$${fmt(c.price)}</td>
+                    <td>$${fmt(c.value)}</td>
+                    <td>${c.weight.toFixed(2)}%</td>
+                `;
+                tbody.appendChild(tr);
+            }
+
+            // Beta
+            const sp = data.beta.vs_sp500;
+            const btc = data.beta.vs_btc;
+            const spEl = document.getElementById("betaSp500");
+            const btcEl = document.getElementById("betaBtc");
+            spEl.textContent = sp !== null ? sp.toFixed(4) : "N/A";
+            btcEl.textContent = btc !== null ? btc.toFixed(4) : "N/A";
+            spEl.className = "metric-value" + (sp > 0 ? " positive" : sp < 0 ? " negative" : "");
+            btcEl.className = "metric-value" + (btc > 0 ? " positive" : btc < 0 ? " negative" : "");
+
+            document.getElementById("numDays").textContent =
+                `Calculated over ${data.num_days} overlapping trading days (1-year lookback)`;
+
+            // VaR + ES table
+            const riskBody = document.getElementById("riskBody");
+            riskBody.innerHTML = "";
+            for (const level of Object.keys(data.var)) {
+                const tr = document.createElement("tr");
+                tr.innerHTML = `
+                    <td>${level}</td>
+                    <td>${data.var[level].toFixed(4)}%</td>
+                    <td>${data.es[level].toFixed(4)}%</td>
+                `;
+                riskBody.appendChild(tr);
+            }
+
+            document.getElementById("results").classList.add("visible");
+        }
+    </script>
+</body>
+</html>
